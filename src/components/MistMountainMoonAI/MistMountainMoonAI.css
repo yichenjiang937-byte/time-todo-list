@@ -1,0 +1,255 @@
+.mist-moon-root {
+  position: sticky;
+  bottom: 0;
+  z-index: 100;
+  width: 100%;
+  aspect-ratio: 260 / 300;
+  padding: 0;
+  border: 0;
+  border-radius: 28px;
+  background: linear-gradient(to bottom, #9888ae 0%, #7d6f96 100%);
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Pseudo-element corner mist */
+.mist-moon-root::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 82%;
+  left: 82%;
+  border-radius: 0 28px 0 100%;
+  background-color: rgba(175, 155, 200, 0.16);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+  transition:
+    inset 0.65s cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 0.65s cubic-bezier(0.4, 0, 0.2, 1),
+    backdrop-filter 0.65s cubic-bezier(0.4, 0, 0.2, 1),
+    border-radius 0.65s cubic-bezier(0.4, 0, 0.2, 1);
+  z-index: 2;
+}
+
+.mist-moon-root::after {
+  content: "";
+  position: absolute;
+  top: 82%;
+  right: 82%;
+  bottom: 0;
+  left: 0;
+  border-radius: 0 100% 0 28px;
+  background-color: rgba(175, 155, 200, 0.16);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+  transition:
+    inset 0.65s cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 0.65s cubic-bezier(0.4, 0, 0.2, 1),
+    backdrop-filter 0.65s cubic-bezier(0.4, 0, 0.2, 1),
+    border-radius 0.65s cubic-bezier(0.4, 0, 0.2, 1);
+  z-index: 2;
+}
+
+.mist-moon-root.is-hovered::before,
+.mist-moon-root.is-hovered::after,
+.mist-moon-root.is-listening::before,
+.mist-moon-root.is-listening::after,
+.mist-moon-root.is-speaking::before,
+.mist-moon-root.is-speaking::after,
+.mist-moon-root.is-done::before,
+.mist-moon-root.is-done::after {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 28px;
+  background-color: rgba(215, 160, 180, 0.32);
+  backdrop-filter: blur(20px);
+}
+
+/* Chat overlay */
+.mist-chat-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 28px;
+  color: rgba(255, 255, 255, 0.82);
+  background: rgba(185, 165, 210, 0.24);
+  backdrop-filter: blur(20px);
+  border: none;
+  box-shadow: none;
+  animation: mist-chat-in 0.22s 0.1s cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+.mist-messages {
+  position: relative;
+  z-index: 1;
+  padding: 12px 14px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.mist-message {
+  max-width: 88%;
+  padding: 10px 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  line-height: 1.65;
+  letter-spacing: 0.01em;
+}
+
+.from-ai {
+  align-self: flex-start;
+  background: transparent;
+  border-bottom-left-radius: 6px;
+}
+
+.from-user {
+  align-self: flex-end;
+  background: rgba(255, 255, 255, 0.05);
+  border-bottom-right-radius: 6px;
+}
+
+.mist-message-role {
+  margin-bottom: 3px;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-style: italic;
+  color: rgba(255, 255, 255, 0.4);
+  letter-spacing: 0.06em;
+  text-transform: none;
+}
+
+.from-user .mist-message-role {
+  text-align: right;
+}
+
+.mist-message-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-weight: 400;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.thinking-text {
+  color: rgba(255, 255, 255, 0.3);
+  font-style: italic;
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.mist-form {
+  position: relative;
+  z-index: 1;
+  padding: 8px 14px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.mist-quick-row {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 5px;
+  flex-wrap: wrap;
+}
+
+.mist-quick-chip {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.38);
+  font-family: var(--font-body);
+  font-size: 10.5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  letter-spacing: 0.02em;
+}
+
+.mist-quick-chip:hover {
+  background: rgba(215, 160, 180, 0.1);
+  border-color: rgba(215, 160, 180, 0.18);
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.mist-form textarea {
+  width: 100%;
+  resize: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 10px 14px;
+  outline: none;
+  font-family: var(--font-body);
+  font-size: 12px;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.78);
+  background: transparent;
+  transition: border-color 220ms ease, box-shadow 220ms ease, background 220ms ease;
+}
+
+.mist-form textarea:focus {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.25);
+  box-shadow: 0 0 0 4px rgba(215, 160, 180, 0.08);
+}
+
+.mist-form textarea::placeholder {
+  color: rgba(255, 255, 255, 0.25);
+  font-style: italic;
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+}
+
+.mist-quick-chip-clear {
+  margin-left: auto;
+  opacity: 0.5;
+}
+
+.mist-quick-chip-clear:hover {
+  opacity: 0.8;
+}
+
+/* Scrollbar — thin */
+.mist-messages::-webkit-scrollbar { width: 3px; }
+.mist-messages::-webkit-scrollbar-track { background: transparent; }
+.mist-messages::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+}
+
+/* Animations */
+@keyframes mist-speak {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.018); }
+}
+
+@keyframes mist-error {
+  0%, 100% { transform: translateX(0); }
+  33%      { transform: translateX(-2px); }
+  66%      { transform: translateX(2px); }
+}
+
+@keyframes mist-chat-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@media (max-width: 780px) {
+  .mist-moon-root { bottom: 0; }
+}

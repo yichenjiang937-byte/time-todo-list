@@ -1,237 +1,208 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
+import {
+  START_HOUR,
+  END_HOUR,
+  TIMELINE_START_HOUR,
+  TIMELINE_END_HOUR,
+  PX_PER_MIN,
+  TIMELINE_HEIGHT,
+  TOTAL_MINUTES,
+  TASK_TYPES,
+} from "./constants";
+import {
+  clamp,
+  minuteToLabel,
+  formatDateKey,
+  addDays,
+  isToday,
+  getNowMinutes,
+  getMorandiChoice,
+  taskStyle,
+  analyzeLoad,
+  computeOverlapLayout,
+  inferImportance,
+  importanceToColorValue,
+} from "./utils";
+import { parseWithLLM } from "./llm";
+import { todayKey, initialTasks } from "./data";
+import LeftColumn from "./components/LeftColumn";
+import CenterModules from "./components/CenterModules";
+import RightColumn from "./components/RightColumn";
 
-const PX_PER_MIN = 1.9;
-const START_HOUR = 6;
-const END_HOUR = 24;
-const TOTAL_MINUTES = (END_HOUR - START_HOUR) * 60;
-const TIMELINE_HEIGHT = TOTAL_MINUTES * PX_PER_MIN;
+function normalizePoolOrder(tasks, date) {
+  const poolTasks = tasks.filter((t) => !t.scheduled && t.date === date);
+  const otherTasks = tasks.filter((t) => t.scheduled || t.date !== date);
 
-const MORANDI_STOPS = [
-  { pos: 0, color: "#b9b3aa", name: "Stone", importance: 1 },
-  { pos: 20, color: "#b6c1b4", name: "Sage", importance: 1 },
-  { pos: 40, color: "#aebdc1", name: "Mist Blue", importance: 2 },
-  { pos: 60, color: "#b3a7b9", name: "Dusty Purple", importance: 2 },
-  { pos: 80, color: "#b89d96", name: "Dusty Rose", importance: 3 },
-  { pos: 100, color: "#9e8e96", name: "Muted Plum", importance: 3 },
-];
+  if (poolTasks.length <= 1) return tasks;
 
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value));
-}
+  poolTasks.sort((a, b) => a.poolY - b.poolY);
 
-function pad(num) {
-  return String(num).padStart(2, "0");
-}
-
-function minuteToLabel(min) {
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  return `${pad(h)}:${pad(m)}`;
-}
-
-function labelToMinute(label) {
-  const [h, m] = label.split(":").map(Number);
-  return h * 60 + m;
-}
-
-function getNowMinutes() {
-  const now = new Date();
-  return now.getHours() * 60 + now.getMinutes();
-}
-
-function formatDateKey(date) {
-  const y = date.getFullYear();
-  const m = pad(date.getMonth() + 1);
-  const d = pad(date.getDate());
-  return `${y}-${m}-${d}`;
-}
-
-function dateKeyToDate(dateKey) {
-  const [y, m, d] = dateKey.split("-").map(Number);
-  return new Date(y, m - 1, d);
-}
-
-function addDays(dateKey, offset) {
-  const date = dateKeyToDate(dateKey);
-  date.setDate(date.getDate() + offset);
-  return formatDateKey(date);
-}
-
-function getWeekdayLabel(dateKey) {
-  const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  return weekdays[dateKeyToDate(dateKey).getDay()];
-}
-
-function isToday(dateKey) {
-  return dateKey === formatDateKey(new Date());
-}
-
-function getMorandiChoice(value) {
-  const clamped = clamp(value, 0, 100);
-  let nearest = MORANDI_STOPS[0];
-  for (const stop of MORANDI_STOPS) {
-    if (Math.abs(stop.pos - clamped) < Math.abs(nearest.pos - clamped)) {
-      nearest = stop;
-    }
-  }
-  return nearest;
-}
-
-function mixWithWhite(hex, ratio) {
-  const clean = hex.replace("#", "");
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  const nr = Math.round(r + (255 - r) * ratio);
-  const ng = Math.round(g + (255 - g) * ratio);
-  const nb = Math.round(b + (255 - b) * ratio);
-  return `rgb(${nr}, ${ng}, ${nb})`;
-}
-
-function taskGradient(task) {
-  const base = task.color || "#aebdc1";
-  const progress = clamp(task.progress ?? 0, 0, 100);
-  const light = mixWithWhite(base, 0.62);
-  const border = mixWithWhite(base, 0.24);
-
-  return {
-    background: `linear-gradient(90deg, ${light} 0%, ${light} ${progress}%, ${base} ${progress}%, ${base} 100%)`,
-    borderColor: border,
-  };
-}
-
-const todayKey = formatDateKey(new Date());
-
-const initialTasks = [
-  {
-    id: 1,
-    title: "Morning startup",
-    date: todayKey,
-    start: 7 * 60 + 30,
-    end: 9 * 60 + 45,
-    progress: 20,
-    scheduled: true,
+  const spacing = 102;
+  const startY = 18;
+  const normalized = poolTasks.map((t, i) => ({
+    ...t,
     poolX: 18,
-    poolY: 18,
-    colorValue: 40,
-    color: getMorandiChoice(40).color,
-    importance: getMorandiChoice(40).importance,
-    location: "",
-  },
-  {
-    id: 2,
-    title: "Deep work",
-    date: todayKey,
-    start: 10 * 60 + 20,
-    end: 12 * 60,
-    progress: 12,
-    scheduled: true,
-    poolX: 210,
-    poolY: 18,
-    colorValue: 82,
-    color: getMorandiChoice(82).color,
-    importance: getMorandiChoice(82).importance,
-    location: "",
-  },
-  {
-    id: 3,
-    title: "Lunch / reset",
-    date: todayKey,
-    start: 13 * 60 + 10,
-    end: 14 * 60,
-    progress: 100,
-    scheduled: true,
-    poolX: 18,
-    poolY: 100,
-    colorValue: 16,
-    color: getMorandiChoice(16).color,
-    importance: getMorandiChoice(16).importance,
-    location: "",
-  },
-  {
-    id: 4,
-    title: "Read papers",
-    date: todayKey,
-    start: 16 * 60,
-    end: 17 * 60,
-    progress: 34,
-    scheduled: false,
-    poolX: 18,
-    poolY: 18,
-    colorValue: 58,
-    color: getMorandiChoice(58).color,
-    importance: getMorandiChoice(58).importance,
-    location: "Library",
-  },
-  {
-    id: 5,
-    title: "Polish slides",
-    date: todayKey,
-    start: 17 * 60 + 10,
-    end: 18 * 60,
-    progress: 8,
-    scheduled: false,
-    poolX: 210,
-    poolY: 34,
-    colorValue: 92,
-    color: getMorandiChoice(92).color,
-    importance: getMorandiChoice(92).importance,
-    location: "",
-  },
-];
+    poolY: startY + i * spacing,
+  }));
+
+  return [...otherTasks, ...normalized];
+}
 
 export default function App() {
   const [nowMinutes, setNowMinutes] = useState(getNowMinutes());
   const [selectedDate, setSelectedDate] = useState(todayKey);
-  const [tasks, setTasks] = useState(initialTasks);
+  const [tasks, setTasks] = useState(() => {
+    try {
+      const saved = localStorage.getItem("tf_tasks");
+      return saved ? JSON.parse(saved) : initialTasks;
+    } catch {
+      return initialTasks;
+    }
+  });
   const [selectedTaskId, setSelectedTaskId] = useState(null);
-  const [redLineOffset, setRedLineOffset] = useState(320);
+  const [redLineOffset, setRedLineOffset] = useState(300);
+  const [scrollVersion, setScrollVersion] = useState(0);
 
-  const [newTaskTitle, setNewTaskTitle] = useState("");
-  const [newTaskColorValue, setNewTaskColorValue] = useState(50);
+  const [editorDraft, setEditorDraft] = useState({
+    title: "",
+    type: "flexible",
+    colorValue: 50,
+  });
+
+  const [aiInput, setAiInput] = useState("");
+  const [aiTags, setAiTags] = useState([]);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState(null);
+  const [apiKey, setApiKey] = useState(
+    () => localStorage.getItem("tf_api_key") || ""
+  );
+  const [dragProgress, setDragProgress] = useState(null);
+  const [ghostPos, setGhostPos] = useState(null);
+  const ghostRef = useRef(null);
+  const resizeRef = useRef(null);
 
   const timelineFrameRef = useRef(null);
   const timelineViewportRef = useRef(null);
   const taskBoardRef = useRef(null);
-  const centerColumnRef = useRef(null);
-
-  const autoUnlockRef = useRef(null);
+  const centerRef = useRef(null);
   const dragRef = useRef(null);
+  const leftColumnRef = useRef(null);
+  const lastSyncedTaskIdRef = useRef(null);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setNowMinutes(getNowMinutes());
-    }, 30000);
+    const timer = setInterval(() => setNowMinutes(getNowMinutes()), 30000);
     return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
+    localStorage.setItem("tf_tasks", JSON.stringify(tasks));
+  }, [tasks]);
+
+  useEffect(() => {
+    if (ghostPos && ghostRef.current && dragRef.current?.mode === "move") {
+      ghostRef.current.style.left = `${dragRef.current.ghostX}px`;
+      ghostRef.current.style.top = `${dragRef.current.ghostY}px`;
+    }
+  }, [ghostPos]);
+
+  useEffect(() => {
     function updateCenterLine() {
       if (!timelineFrameRef.current) return;
-      setRedLineOffset(timelineFrameRef.current.clientHeight / 2);
+      const frameHeight = timelineFrameRef.current.clientHeight;
+      const baseCenter = frameHeight / 2;
+
+      if (isToday(selectedDate) && nowMinutes >= 23 * 60 && nowMinutes <= 24 * 60) {
+        const progress = (nowMinutes - 23 * 60) / 60;
+        const maxDrift = 60 * PX_PER_MIN;
+        setRedLineOffset(baseCenter + progress * maxDrift);
+      } else {
+        setRedLineOffset(baseCenter);
+      }
     }
-
     updateCenterLine();
-
-    const observer = new ResizeObserver(() => updateCenterLine());
+    const observer = new ResizeObserver(updateCenterLine);
     if (timelineFrameRef.current) observer.observe(timelineFrameRef.current);
     window.addEventListener("resize", updateCenterLine);
-
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", updateCenterLine);
     };
-  }, []);
+  }, [nowMinutes, selectedDate]);
 
   const tasksForSelectedDate = useMemo(() => {
-    return tasks
-      .filter((task) => task.date === selectedDate)
-      .sort((a, b) => a.start - b.start);
+    const filtered = tasks.filter((task) => task.date === selectedDate);
+    console.warn("[filter] tasks total:", tasks.length, "selectedDate:", selectedDate, "filtered:", filtered.length, "dates in tasks:", [...new Set(tasks.map(t => t.date))]);
+    return filtered.sort((a, b) => a.start - b.start);
   }, [tasks, selectedDate]);
 
   const scheduledTasks = tasksForSelectedDate.filter((task) => task.scheduled);
   const poolTasks = tasksForSelectedDate.filter((task) => !task.scheduled);
+  const overlapLayout = useMemo(
+    () => computeOverlapLayout(scheduledTasks),
+    [scheduledTasks]
+  );
+  const selectedTask =
+    tasks.find((task) => task.id === selectedTaskId) || null;
+  const loadResult = useMemo(
+    () => analyzeLoad(tasksForSelectedDate),
+    [tasksForSelectedDate]
+  );
+
+  useEffect(() => {
+    if (selectedTask?.id !== lastSyncedTaskIdRef.current) {
+      lastSyncedTaskIdRef.current = selectedTask?.id ?? null;
+      if (selectedTask) {
+        setEditorDraft({
+          title: selectedTask.title,
+          type: selectedTask.type,
+          colorValue: selectedTask.colorValue,
+        });
+      } else {
+        setEditorDraft({
+          title: "",
+          type: "flexible",
+          colorValue: 50,
+        });
+      }
+    }
+  }, [selectedTask]);
+
+  function applyEditorChange(partial) {
+    if (!selectedTask) return;
+    const updated = { ...selectedTask, ...partial };
+    if (partial.colorValue != null) {
+      const choice = getMorandiChoice(partial.colorValue);
+      updated.color = choice.color;
+      updated.importance = choice.importance;
+    } else if (partial.title != null || partial.type != null) {
+      const choice = getMorandiChoice(selectedTask.colorValue);
+      updated.color = choice.color;
+      updated.importance = choice.importance;
+    }
+    setTasks((prev) =>
+      prev.map((t) => (t.id === selectedTask.id ? updated : t))
+    );
+  }
+
+  const visibleLineMinute = clamp(
+    isToday(selectedDate) ? nowMinutes : 9 * 60,
+    START_HOUR * 60,
+    END_HOUR * 60
+  );
+
+  useEffect(() => {
+    if (!timelineViewportRef.current) return;
+    const viewportHeight = timelineViewportRef.current.clientHeight;
+    const rawScroll =
+      (visibleLineMinute - TIMELINE_START_HOUR * 60) * PX_PER_MIN - viewportHeight / 2;
+    const maxScroll = TIMELINE_HEIGHT - viewportHeight;
+    timelineViewportRef.current.scrollTop = clamp(
+      rawScroll,
+      0,
+      Math.max(0, maxScroll)
+    );
+  }, [visibleLineMinute, selectedDate, scrollVersion]);
 
   const currentTask = isToday(selectedDate)
     ? scheduledTasks.find(
@@ -243,71 +214,36 @@ export default function App() {
     ? scheduledTasks.filter((task) => task.start > nowMinutes).slice(0, 3)
     : scheduledTasks.slice(0, 3);
 
-  const selectedTask =
-    tasks.find((task) => task.id === selectedTaskId) || null;
+  const editorColorChoice = getMorandiChoice(editorDraft.colorValue);
 
-  const visibleLineMinute = clamp(
-    isToday(selectedDate) ? nowMinutes : 9 * 60,
-    START_HOUR * 60,
-    END_HOUR * 60
-  );
-
-  const hours = useMemo(() => {
-    const arr = [];
-    for (let h = START_HOUR; h <= END_HOUR; h++) arr.push(h * 60);
-    return arr;
-  }, []);
-
-  const colorChoice = getMorandiChoice(newTaskColorValue);
-
-  function scrollToLine(targetMinute) {
-    if (!timelineViewportRef.current) return;
-
-    const viewportHeight = timelineViewportRef.current.clientHeight;
-    const rawScroll =
-      (targetMinute - START_HOUR * 60) * PX_PER_MIN - viewportHeight / 2;
-    const maxScroll = TIMELINE_HEIGHT - viewportHeight;
-    const next = clamp(rawScroll, 0, Math.max(0, maxScroll));
-
-    timelineViewportRef.current.scrollTop = next;
-  }
-
-  useEffect(() => {
-    const id = requestAnimationFrame(() => {
-      scrollToLine(visibleLineMinute);
-    });
-    return () => cancelAnimationFrame(id);
-  }, [visibleLineMinute, selectedDate]);
-
-  useEffect(() => {
-    return () => {
-      if (autoUnlockRef.current) clearTimeout(autoUnlockRef.current);
-    };
-  }, []);
-
-  function addTask() {
-    const title = newTaskTitle.trim() || "New task";
-    const choice = getMorandiChoice(newTaskColorValue);
-
+  function createTaskFromEditor() {
+    const choice = getMorandiChoice(editorDraft.colorValue);
+    const existingPools = tasks.filter(
+      (t) => !t.scheduled && t.date === selectedDate
+    );
+    const nextPoolY =
+      existingPools.length > 0
+        ? Math.max(...existingPools.map((t) => t.poolY)) + 102
+        : 18;
     const newTask = {
       id: Date.now(),
-      title,
+      title: editorDraft.title.trim() || "New task",
       date: selectedDate,
       start: clamp(nowMinutes + 30, START_HOUR * 60, END_HOUR * 60 - 45),
       end: clamp(nowMinutes + 75, START_HOUR * 60 + 45, END_HOUR * 60),
       progress: 0,
       scheduled: false,
       poolX: 18,
-      poolY: 18,
-      colorValue: newTaskColorValue,
+      poolY: nextPoolY,
+      colorValue: editorDraft.colorValue,
       color: choice.color,
       importance: choice.importance,
+      type: editorDraft.type,
       location: "",
+      columnPriority: 0,
     };
-
     setTasks((prev) => [...prev, newTask]);
     setSelectedTaskId(newTask.id);
-    setNewTaskTitle("");
   }
 
   function deleteSelectedTask() {
@@ -316,74 +252,74 @@ export default function App() {
     setSelectedTaskId(null);
   }
 
-  function updateSelectedTask(field, value) {
-    if (!selectedTask) return;
-
-    setTasks((prev) =>
-      prev.map((task) => {
-        if (task.id !== selectedTask.id) return task;
-
-        if (field === "title") return { ...task, title: value };
-        if (field === "date") return { ...task, date: value };
-        if (field === "location") return { ...task, location: value };
-
-        if (field === "start") {
-          const nextStart = labelToMinute(value);
-          return {
-            ...task,
-            start: nextStart,
-            end: Math.max(task.end, nextStart + 15),
-          };
-        }
-
-        if (field === "end") {
-          const nextEnd = labelToMinute(value);
-          return {
-            ...task,
-            end: Math.max(nextEnd, task.start + 15),
-          };
-        }
-
-        if (field === "progress") {
-          return { ...task, progress: clamp(Number(value), 0, 100) };
-        }
-
-        if (field === "colorValue") {
-          const val = Number(value);
-          const choice = getMorandiChoice(val);
-          return {
-            ...task,
-            colorValue: val,
-            color: choice.color,
-            importance: choice.importance,
-          };
-        }
-
-        return task;
-      })
-    );
-  }
+  useEffect(() => {
+    function handleKeyDown(e) {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const tag = e.target.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (!selectedTask) return;
+      e.preventDefault();
+      deleteSelectedTask();
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedTask]);
 
   function jumpToNow() {
-    scrollToLine(clamp(getNowMinutes(), START_HOUR * 60, END_HOUR * 60));
+    setNowMinutes(getNowMinutes());
+    setSelectedDate(todayKey);
+    setScrollVersion((v) => v + 1);
   }
 
-  function beginCardMove(e, task) {
+  function beginMoveCard(e, task) {
     e.preventDefault();
     e.stopPropagation();
 
-    const centerRect = centerColumnRef.current?.getBoundingClientRect();
-    const cardRect = e.currentTarget.getBoundingClientRect();
+    const rootRect = centerRef.current?.getBoundingClientRect();
+    const cardElement = e.currentTarget.closest(".task-card");
+    if (!rootRect || !cardElement) return;
+    const cardRect = cardElement.getBoundingClientRect();
+
+    const initialX = cardRect.left - rootRect.left;
+    const initialY = cardRect.top - rootRect.top;
 
     dragRef.current = {
-      type: "move-card",
+      mode: "move",
       taskId: task.id,
       offsetX: e.clientX - cardRect.left,
       offsetY: e.clientY - cardRect.top,
-      ghostX: cardRect.left - (centerRect?.left || 0),
-      ghostY: cardRect.top - (centerRect?.top || 0),
+      ghostX: initialX,
+      ghostY: initialY,
       width: cardRect.width,
       height: cardRect.height,
+      originScheduled: task.scheduled,
+      originStart: task.start,
+      originEnd: task.end,
+      originPoolX: task.poolX,
+      originPoolY: task.poolY,
+    };
+
+    setGhostPos({ x: initialX, y: initialY });
+    setSelectedTaskId(task.id);
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+  }
+
+  function beginResize(e, task, edge) {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const cardEl = e.currentTarget.closest(".task-card");
+    if (!cardEl) return;
+
+    resizeRef.current = cardEl;
+
+    dragRef.current = {
+      mode: edge === "top" ? "resize-start" : "resize-end",
+      taskId: task.id,
+      startY: e.clientY,
+      originalStart: task.start,
+      originalEnd: task.end,
     };
 
     setSelectedTaskId(task.id);
@@ -395,15 +331,20 @@ export default function App() {
     e.preventDefault();
     e.stopPropagation();
 
-    const rect = e.currentTarget.parentElement.getBoundingClientRect();
+    const cardEl = e.currentTarget.closest(".task-card");
+    const cardRect = cardEl?.getBoundingClientRect();
+
+    const initialProgress = task.progress ?? 0;
 
     dragRef.current = {
-      type: "adjust-progress",
+      mode: "progress",
       taskId: task.id,
-      rectLeft: rect.left,
-      rectWidth: rect.width,
+      cardLeft: cardRect?.left ?? 0,
+      cardWidth: cardRect?.width ?? 1,
+      lastProgress: initialProgress,
     };
 
+    setDragProgress({ taskId: task.id, value: initialProgress });
     setSelectedTaskId(task.id);
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
@@ -411,110 +352,371 @@ export default function App() {
 
   function handlePointerMove(e) {
     if (!dragRef.current) return;
+    const info = dragRef.current;
 
-    if (dragRef.current.type === "adjust-progress") {
-      const { taskId, rectLeft, rectWidth } = dragRef.current;
-      const ratio = clamp((e.clientX - rectLeft) / rectWidth, 0, 1);
-      const nextProgress = Math.round(ratio * 100);
+    if (info.mode === "progress") {
+      const relativeX = e.clientX - info.cardLeft;
+      const rawProgress = (relativeX / info.cardWidth) * 100;
+      const newProgress = Math.round(rawProgress / 5) * 5;
+      const clamped = clamp(newProgress, 0, 100);
 
-      setTasks((prev) =>
-        prev.map((task) =>
-          task.id === taskId ? { ...task, progress: nextProgress } : task
-        )
-      );
+      info.lastProgress = clamped;
+      setDragProgress({ taskId: info.taskId, value: clamped });
       return;
     }
 
-    if (dragRef.current.type === "move-card" && centerColumnRef.current) {
-      const centerRect = centerColumnRef.current.getBoundingClientRect();
-      dragRef.current.ghostX = e.clientX - centerRect.left - dragRef.current.offsetX;
-      dragRef.current.ghostY = e.clientY - centerRect.top - dragRef.current.offsetY;
-      setTasks((prev) => [...prev]);
+    if (info.mode === "resize-start" || info.mode === "resize-end") {
+      const dy = e.clientY - info.startY;
+      // 1-minute precision during drag for smooth movement
+      const deltaMinutes = Math.round(dy / PX_PER_MIN);
+
+      let previewStart, previewEnd;
+
+      if (info.mode === "resize-start") {
+        previewStart = clamp(
+          info.originalStart + deltaMinutes,
+          START_HOUR * 60,
+          info.originalEnd - 15
+        );
+        previewEnd = info.originalEnd;
+      } else {
+        previewStart = info.originalStart;
+        previewEnd = clamp(
+          info.originalEnd + deltaMinutes,
+          info.originalStart + 15,
+          END_HOUR * 60
+        );
+      }
+
+      info._previewStart = previewStart;
+      info._previewEnd = previewEnd;
+
+      // Direct DOM for 60fps updates — suppress CSS transitions
+      const cardEl = resizeRef.current;
+      if (cardEl) {
+        const top = (previewStart - TIMELINE_START_HOUR * 60) * PX_PER_MIN;
+        const height = Math.max((previewEnd - previewStart) * PX_PER_MIN, 48);
+        cardEl.style.transition = "none";
+        cardEl.style.top = `${top}px`;
+        cardEl.style.height = `${height}px`;
+      }
+      return;
+    }
+
+    if (info.mode === "move" && centerRef.current) {
+      const rootRect = centerRef.current.getBoundingClientRect();
+      const x = e.clientX - rootRect.left - info.offsetX;
+      const y = e.clientY - rootRect.top - info.offsetY;
+      dragRef.current.ghostX = x;
+      dragRef.current.ghostY = y;
+
+      // Direct DOM for 60fps ghost movement
+      if (ghostRef.current) {
+        ghostRef.current.style.left = `${x}px`;
+        ghostRef.current.style.top = `${y}px`;
+      }
     }
   }
 
   function handlePointerUp(e) {
     if (!dragRef.current) return;
-
     const info = dragRef.current;
 
-    if (info.type === "move-card") {
-      const task = tasks.find((t) => t.id === info.taskId);
-      const timeRect = timelineFrameRef.current?.getBoundingClientRect();
-      const boardRect = taskBoardRef.current?.getBoundingClientRect();
+    if (info.mode === "progress") {
+      const finalProgress = info.lastProgress;
+      setDragProgress(null);
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === info.taskId ? { ...t, progress: finalProgress } : t
+        )
+      );
+    }
 
-      if (
-        task &&
-        timeRect &&
-        e.clientX >= timeRect.left &&
-        e.clientX <= timeRect.right &&
-        e.clientY >= timeRect.top &&
-        e.clientY <= timeRect.bottom
-      ) {
-        const scrollTop = timelineViewportRef.current?.scrollTop || 0;
-        const relativeY = e.clientY - timeRect.top + scrollTop;
-        const snappedMinute =
-          START_HOUR * 60 + Math.round(relativeY / PX_PER_MIN / 5) * 5;
-        const duration = task.end - task.start;
-        const nextStart = clamp(
-          snappedMinute,
-          START_HOUR * 60,
-          END_HOUR * 60 - duration
+    if (info.mode === "resize-start" || info.mode === "resize-end") {
+      if (info._previewStart != null && info._previewEnd != null) {
+        // Snap to 5-minute grid on release
+        const snappedStart = Math.round(info._previewStart / 5) * 5;
+        const snappedEnd = Math.round(info._previewEnd / 5) * 5;
+
+        const finalStart = clamp(snappedStart, START_HOUR * 60, info.originalEnd - 15);
+        const finalEnd = clamp(
+          info.mode === "resize-start"
+            ? info.originalEnd
+            : snappedEnd,
+          (info.mode === "resize-start" ? finalStart : info.originalStart) + 15,
+          END_HOUR * 60
         );
 
-        setTasks((prev) =>
-          prev.map((t) =>
-            t.id === task.id
-              ? {
-                  ...t,
-                  scheduled: true,
-                  start: nextStart,
-                  end: nextStart + duration,
-                }
-              : t
-          )
-        );
-      } else if (
-        task &&
-        boardRect &&
-        e.clientX >= boardRect.left &&
-        e.clientX <= boardRect.right &&
-        e.clientY >= boardRect.top &&
-        e.clientY <= boardRect.bottom
-      ) {
-        const poolX = clamp(
-          e.clientX - boardRect.left - info.offsetX,
-          12,
-          boardRect.width - info.width - 12
-        );
-        const poolY = clamp(
-          e.clientY - boardRect.top - info.offsetY,
-          12,
-          boardRect.height - info.height - 12
-        );
+        // Set inline styles to final values so the card stays in place,
+        // then re-enable CSS transitions for React to take over
+        if (resizeRef.current) {
+          const finalTop = (finalStart - TIMELINE_START_HOUR * 60) * PX_PER_MIN;
+          const finalHeight = Math.max((finalEnd - finalStart) * PX_PER_MIN, 48);
+          resizeRef.current.style.transition = "";
+          resizeRef.current.style.top = `${finalTop}px`;
+          resizeRef.current.style.height = `${finalHeight}px`;
+          resizeRef.current = null;
+        }
 
         setTasks((prev) =>
           prev.map((t) =>
-            t.id === task.id
-              ? {
-                  ...t,
-                  scheduled: false,
-                  poolX,
-                  poolY,
-                }
+            t.id === info.taskId
+              ? { ...t, start: finalStart, end: finalEnd }
               : t
           )
         );
       }
     }
 
-    cleanupDrag();
-  }
+    if (info.mode === "move") {
+      const task = tasks.find((t) => t.id === info.taskId);
+      if (!task) {
+        setGhostPos(null);
+        dragRef.current = null;
+        window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("pointerup", handlePointerUp);
+        return;
+      }
 
-  function cleanupDrag() {
+      // Ghost top-left in viewport (from live pointer + grab offset)
+      const ghostTopX = e.clientX - info.offsetX;
+      const ghostTopY = e.clientY - info.offsetY;
+      // Ghost center X for column detection
+      const ghostCenterX = ghostTopX + info.width / 2;
+
+      // Use native hit-testing: ghost has pointer-events:none,
+      // so e.target is the element UNDER the ghost
+      const overTimelineCard = e.target.closest(".time-module-card");
+      const overBoardCard = e.target.closest(".task-module-card");
+
+      let zone = null;
+      if (overTimelineCard && !overBoardCard) {
+        zone = "timeline";
+      } else if (overBoardCard && !overTimelineCard) {
+        zone = "board";
+      } else {
+        // Ambiguous (gap between cards, or overlapping) —
+        // fall back to nearest-card by pointer coordinates
+        const timeCardRect = overTimelineCard
+          ? overTimelineCard.getBoundingClientRect()
+          : timelineFrameRef.current
+              ?.closest(".time-module-card")
+              ?.getBoundingClientRect();
+        const taskCardRect = overBoardCard
+          ? overBoardCard.getBoundingClientRect()
+          : taskBoardRef.current
+              ?.closest(".task-module-card")
+              ?.getBoundingClientRect();
+
+        const distToRect = (px, py, r) => {
+          const cx = Math.max(r.left, Math.min(px, r.right));
+          const cy = Math.max(r.top, Math.min(py, r.bottom));
+          return Math.hypot(px - cx, py - cy);
+        };
+
+        const dTimeline = timeCardRect
+          ? distToRect(e.clientX, e.clientY, timeCardRect)
+          : Infinity;
+        const dBoard = taskCardRect
+          ? distToRect(e.clientX, e.clientY, taskCardRect)
+          : Infinity;
+        zone = dTimeline <= dBoard ? "timeline" : "board";
+      }
+
+      const timeRect = timelineFrameRef.current?.getBoundingClientRect();
+      const boardRect = taskBoardRef.current?.getBoundingClientRect();
+
+      if (zone === "timeline" && timeRect) {
+        const scrollTop = timelineViewportRef.current?.scrollTop || 0;
+        const relativeY = ghostTopY - timeRect.top + scrollTop;
+        const snappedMinute =
+          START_HOUR * 60 + Math.round(relativeY / PX_PER_MIN / 5) * 5;
+        const duration =
+          task.scheduled
+            ? task.end - task.start
+            : Math.max(task.end - task.start, 45);
+        const nextStart = clamp(
+          snappedMinute,
+          START_HOUR * 60,
+          END_HOUR * 60 - duration
+        );
+        const nextEnd = nextStart + duration;
+
+        // Detect column from ghost horizontal position within the task layer
+        const taskLayerLeft = timeRect.left + 86;
+        const taskLayerRight = timeRect.right - 20;
+        const taskLayerWidth = taskLayerRight - taskLayerLeft;
+        const ghostPctInLayer =
+          taskLayerWidth > 0
+            ? ((ghostCenterX - taskLayerLeft) / taskLayerWidth) * 100
+            : 0;
+
+        setTasks((prev) => {
+          const scheduledOnDate = prev.filter(
+            (t) => t.date === selectedDate && t.scheduled
+          );
+
+          // Build the overlap group for the new time range
+          const group = scheduledOnDate.filter(
+            (t) =>
+              t.id !== task.id &&
+              t.start < nextEnd &&
+              t.end > nextStart
+          );
+
+          // Assign visual positions and sort left-to-right
+          const withPositions = [];
+          for (const t of group) {
+            const ol = overlapLayout.get(t.id) || {
+              column: 0,
+              totalColumns: 1,
+            };
+            const colW =
+              (100 - (ol.totalColumns - 1) * 1.2) / ol.totalColumns;
+            const center = ol.column * (colW + 1.2) + colW / 2;
+            withPositions.push({ id: t.id, visualX: center });
+          }
+          withPositions.push({ id: task.id, visualX: ghostPctInLayer });
+          withPositions.sort((a, b) => a.visualX - b.visualX);
+
+          const priorityMap = {};
+          withPositions.forEach((item, index) => {
+            priorityMap[item.id] = index;
+          });
+
+          return prev.map((t) => {
+            if (t.id === task.id) {
+              return {
+                ...t,
+                scheduled: true,
+                start: nextStart,
+                end: nextEnd,
+                columnPriority: priorityMap[task.id] ?? 0,
+              };
+            }
+            if (priorityMap[t.id] != null) {
+              return { ...t, columnPriority: priorityMap[t.id] };
+            }
+            return t;
+          });
+        });
+      } else if (zone === "board" && boardRect) {
+        const boardTop = boardRect.top;
+        const rawPoolY = ghostTopY - boardTop;
+
+        setTasks((prev) => {
+          const withUpdated = prev.map((t) =>
+            t.id === task.id
+              ? { ...t, scheduled: false, poolX: 18, poolY: rawPoolY }
+              : t
+          );
+          return normalizePoolOrder(withUpdated, selectedDate);
+        });
+      } else {
+        // fallback: keep card in its origin if no zone matched
+        if (!info.originScheduled) {
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === task.id
+                ? { ...t, scheduled: false, poolX: info.originPoolX, poolY: info.originPoolY }
+                : t
+            )
+          );
+        }
+      }
+
+      setGhostPos(null);
+    }
+
     dragRef.current = null;
     window.removeEventListener("pointermove", handlePointerMove);
     window.removeEventListener("pointerup", handlePointerUp);
+  }
+
+  async function handleAiGenerate() {
+    setAiError(null);
+    setAiLoading(true);
+    try {
+      const tags = await parseWithLLM(aiInput, selectedDate);
+      setAiTags(tags);
+    } catch (err) {
+      setAiError(err.message || "AI generation failed");
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  function toggleTag(tagId) {
+    setAiTags((prev) =>
+      prev.map((tag) =>
+        tag.id === tagId ? { ...tag, selected: !tag.selected } : tag
+      )
+    );
+  }
+
+  function mergeSelectedTags() {
+    const selected = aiTags.filter((tag) => tag.selected);
+    if (selected.length < 2) return;
+
+    const merged = {
+      id: `merged-${Date.now()}`,
+      text: selected.map((tag) => tag.text).join(" · "),
+      selected: true,
+      date: selected[0].date,
+      start: selected[0].start,
+      end: selected[0].end,
+      type: selected[0].type || "flexible",
+    };
+
+    setAiTags((prev) => [...prev.filter((tag) => !tag.selected), merged]);
+  }
+
+  function transferSelectedTags() {
+    const selected = aiTags.filter((tag) => tag.selected);
+    if (!selected.length) {
+      setAiError("No tags selected. Click tags to select them first.");
+      return;
+    }
+
+    console.warn("[transfer] selected tags:", selected.map(t => ({ text: t.text, date: t.date, start: t.start, end: t.end, type: t.type, selected: t.selected })));
+    console.warn("[transfer] selectedDate:", selectedDate);
+
+    const created = selected.map((tag, index) => {
+      const hasTime = tag.start != null && tag.end != null;
+      const importance = inferImportance(tag.type, tag.start, tag.end);
+      const cv = importanceToColorValue(importance, tag.text);
+      const choice = getMorandiChoice(cv);
+      return {
+        id: Date.now() + Math.random(),
+        title: tag.text,
+        date: tag.date,
+        start: hasTime ? tag.start : 9 * 60,
+        end: hasTime ? tag.end : 10 * 60,
+        progress: 0,
+        scheduled: hasTime,
+        poolX: 18,
+        poolY: 18 + index * 102,
+        colorValue: cv,
+        color: choice.color,
+        importance: choice.importance,
+        type: tag.type || (hasTime ? "meeting" : "flexible"),
+        location: "",
+        columnPriority: 0,
+      };
+    });
+
+    console.warn("[transfer] created tasks:", created.map(t => ({ title: t.title, date: t.date, scheduled: t.scheduled, poolY: t.poolY })));
+
+    setTasks((prev) => {
+      const merged = [...prev, ...created];
+      const result = normalizePoolOrder(merged, selectedDate);
+      console.warn("[transfer] prev tasks:", prev.length, "merged:", merged.length, "result:", result.length);
+      console.warn("[transfer] pool tasks in result:", result.filter(t => !t.scheduled && t.date === selectedDate).length);
+      return result;
+    });
+    setAiTags((prev) => prev.filter((tag) => !tag.selected));
+    setSelectedTaskId(created[0]?.id ?? null);
+    console.log("[transfer] first created task id:", created[0]?.id);
   }
 
   const dayProgress = isToday(selectedDate)
@@ -526,399 +728,104 @@ export default function App() {
       )
     : null;
 
+  const draggingTaskId =
+    dragRef.current?.mode === "move"
+      ? dragRef.current.taskId
+      : null;
+
   const ghostTask =
-    dragRef.current?.type === "move-card"
-      ? tasks.find((t) => t.id === dragRef.current.taskId)
+    draggingTaskId != null
+      ? tasks.find((t) => t.id === draggingTaskId)
       : null;
 
   return (
     <div className="app-shell">
       <div className="layout smart-layout">
-        <aside className="left-column">
-          <div className="panel hero-panel compact-panel">
-            <div className="small-label">
-              {selectedDate} · {getWeekdayLabel(selectedDate)}
-            </div>
-            <div className="big-time">
-              {isToday(selectedDate) ? minuteToLabel(nowMinutes) : "Other day"}
-            </div>
-            <div className="progress-text">
-              {isToday(selectedDate)
-                ? `You are at ${dayProgress}% of today`
-                : "Viewing another date"}
-            </div>
-          </div>
+        <LeftColumn
+          ref={leftColumnRef}
+          selectedDate={selectedDate}
+          setSelectedDate={setSelectedDate}
+          nowMinutes={nowMinutes}
+          dayProgress={dayProgress}
+          loadResult={loadResult}
+          currentTask={currentTask}
+          selectedTask={selectedTask}
+          editorDraft={editorDraft}
+          setEditorDraft={setEditorDraft}
+          editorColorChoice={editorColorChoice}
+          createTaskFromEditor={createTaskFromEditor}
+          applyEditorChange={applyEditorChange}
+          deleteSelectedTask={deleteSelectedTask}
+          jumpToNow={jumpToNow}
+        />
 
-          <div className="panel compact-panel">
-            <div className="section-title">Date</div>
-            <div className="date-row">
-              <button className="mini-btn" onClick={() => setSelectedDate((d) => addDays(d, -1))}>
-                Prev
-              </button>
-              <button className="mini-btn active" onClick={() => setSelectedDate(todayKey)}>
-                Today
-              </button>
-              <button className="mini-btn" onClick={() => setSelectedDate((d) => addDays(d, 1))}>
-                Next
-              </button>
-            </div>
-          </div>
+        <main className="main-center" ref={centerRef}>
+          <CenterModules
+            timelineFrameRef={timelineFrameRef}
+            timelineViewportRef={timelineViewportRef}
+            taskBoardRef={taskBoardRef}
+            redLineOffset={redLineOffset}
+            nowMinutes={nowMinutes}
+            currentTask={currentTask}
+            scheduledTasks={scheduledTasks}
+            poolTasks={poolTasks}
+            overlapLayout={overlapLayout}
+            selectedTaskId={selectedTaskId}
+            setSelectedTaskId={setSelectedTaskId}
+            selectedTask={selectedTask}
+            beginMoveCard={beginMoveCard}
+            beginResize={beginResize}
+            beginProgressAdjust={beginProgressAdjust}
+            dragProgress={dragProgress}
+            dayProgress={dayProgress}
+            draggingTaskId={draggingTaskId}
+          />
 
-          <div className="panel compact-panel">
-            <div className="section-title">Current line</div>
-            {currentTask ? (
-              <>
-                <div className="task-title">{currentTask.title}</div>
-                <div className="task-time">
-                  {minuteToLabel(currentTask.start)} - {minuteToLabel(currentTask.end)}
-                </div>
-              </>
-            ) : (
-              <div className="empty-text">No active task at this moment</div>
-            )}
-          </div>
-
-          <div className="panel compact-panel">
-            <div className="section-title">Add task</div>
-            <div className="edit-form">
-              <label className="field">
-                <span>Title</span>
-                <input
-                  value={newTaskTitle}
-                  onChange={(e) => setNewTaskTitle(e.target.value)}
-                  placeholder="New task title"
-                />
-              </label>
-
-              <label className="field">
-                <span>Morandi color / priority axis</span>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={newTaskColorValue}
-                  onChange={(e) => setNewTaskColorValue(Number(e.target.value))}
-                />
-              </label>
-
-              <div className="color-axis-meta">
-                <div className="color-preview">
-                  <span
-                    className="color-dot"
-                    style={{ background: colorChoice.color }}
-                  />
-                  <span>{colorChoice.name}</span>
-                </div>
-                <div className="color-priority">
-                  {colorChoice.importance === 1
-                    ? "Low priority"
-                    : colorChoice.importance === 2
-                    ? "Medium priority"
-                    : "High priority"}
-                </div>
-              </div>
-
-              <button className="btn primary full-btn" onClick={addTask}>
-                Add task
-              </button>
-
-              <button className="btn full-btn" onClick={jumpToNow}>
-                Back to now
-              </button>
-            </div>
-          </div>
-        </aside>
-
-        <main className="center-column" ref={centerColumnRef}>
-          <section className="time-module-card">
-            <div className="module-header">
-              <div>
-                <div className="module-title">Time based module</div>
-                <div className="module-subtitle">
-                  Refined time scale and scheduled tasks
-                </div>
-              </div>
-              <div className="module-note">Current line = real time</div>
-            </div>
-
-            <div className="time-module-frame" ref={timelineFrameRef}>
-              <div className="current-line" style={{ top: redLineOffset }}>
-                <div className="current-line-left" />
-                <div className="current-line-main" />
-                <div className="current-line-label">Now {minuteToLabel(nowMinutes)}</div>
-              </div>
-
-              <div ref={timelineViewportRef} className="time-module-viewport">
-                <div
-                  className="timeline-inner"
-                  style={{ height: `${TIMELINE_HEIGHT}px` }}
-                >
-                  {hours.map((min) => {
-                    const y = (min - START_HOUR * 60) * PX_PER_MIN;
-                    return (
-                      <div
-                        key={min}
-                        className="hour-row"
-                        style={{ top: `${y}px` }}
-                      >
-                        <div className="hour-label">{minuteToLabel(min)}</div>
-                        <div className="hour-line" />
-                      </div>
-                    );
-                  })}
-
-                  {Array.from({ length: TOTAL_MINUTES / 10 }).map((_, i) => {
-                    const min = START_HOUR * 60 + i * 10;
-                    const y = (min - START_HOUR * 60) * PX_PER_MIN;
-                    const isHour = min % 60 === 0;
-                    return (
-                      <div
-                        key={`detail-${min}`}
-                        className={`detail-line ${isHour ? "hidden-detail" : ""}`}
-                        style={{ top: `${y}px` }}
-                      />
-                    );
-                  })}
-
-                  <div className="task-layer">
-                    {scheduledTasks.map((task) => {
-                      const top = (task.start - START_HOUR * 60) * PX_PER_MIN;
-                      const height = Math.max(
-                        (task.end - task.start) * PX_PER_MIN,
-                        44
-                      );
-
-                      return (
-                        <div
-                          key={task.id}
-                          className={`task-card scheduled-card ${
-                            selectedTaskId === task.id ? "selected-card" : ""
-                          }`}
-                          style={{
-                            top: `${top}px`,
-                            height: `${height}px`,
-                            ...taskGradient(task),
-                          }}
-                          onClick={() => setSelectedTaskId(task.id)}
-                        >
-                          <div
-                            className="task-card-body"
-                            onPointerDown={(e) => beginCardMove(e, task)}
-                          >
-                            <div className="drag-mark">⋮⋮</div>
-                            <div className="task-card-content">
-                              <div className="task-card-title">{task.title}</div>
-                              <div className="task-card-time">
-                                {minuteToLabel(task.start)} - {minuteToLabel(task.end)}
-                              </div>
-                              <div className="task-card-meta">
-                                {task.progress}% done
-                              </div>
-                            </div>
-                          </div>
-
-                          <div
-                            className="progress-handle"
-                            style={{ left: `${task.progress}%` }}
-                            onPointerDown={(e) => beginProgressAdjust(e, task)}
-                            title="Drag to adjust completion"
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {ghostTask && dragRef.current ? (
+          {ghostTask && ghostPos ? (
             <div
               className="drag-ghost"
+              ref={ghostRef}
               style={{
-                left: `${dragRef.current.ghostX}px`,
-                top: `${dragRef.current.ghostY}px`,
-                width: `${dragRef.current.width}px`,
-                height: `${dragRef.current.height}px`,
-                ...taskGradient(ghostTask),
+                width: `${dragRef.current?.width ?? 200}px`,
+                height: `${dragRef.current?.height ?? 92}px`,
+                ...taskStyle(ghostTask),
               }}
             >
               <div className="task-card-body compact-card-body">
                 <div className="drag-mark">⋮⋮</div>
                 <div className="task-card-content">
                   <div className="task-card-title">{ghostTask.title}</div>
-                  <div className="task-card-meta">{ghostTask.progress}% done</div>
+                  <div className="task-card-meta">
+                    {ghostTask.progress}% done
+                  </div>
                 </div>
               </div>
             </div>
           ) : null}
         </main>
 
-        <aside className="right-column">
-          <section className="task-module-card">
-            <div className="module-header">
-              <div>
-                <div className="module-title">Task based module</div>
-                <div className="module-subtitle">
-                  Free tasks without fixed time binding
-                </div>
-              </div>
-            </div>
-
-            <div className="task-board" ref={taskBoardRef}>
-              {poolTasks.map((task) => (
-                <div
-                  key={task.id}
-                  className={`task-card pool-card ${
-                    selectedTaskId === task.id ? "selected-card" : ""
-                  }`}
-                  style={{
-                    left: `${task.poolX}px`,
-                    top: `${task.poolY}px`,
-                    width: "188px",
-                    height: "86px",
-                    ...taskGradient(task),
-                  }}
-                  onClick={() => setSelectedTaskId(task.id)}
-                >
-                  <div
-                    className="task-card-body compact-card-body"
-                    onPointerDown={(e) => beginCardMove(e, task)}
-                  >
-                    <div className="drag-mark">⋮⋮</div>
-                    <div className="task-card-content">
-                      <div className="task-card-title">{task.title}</div>
-                      <div className="task-card-meta">{task.progress}% done</div>
-                    </div>
-                  </div>
-
-                  <div
-                    className="progress-handle"
-                    style={{ left: `${task.progress}%` }}
-                    onPointerDown={(e) => beginProgressAdjust(e, task)}
-                    title="Drag to adjust completion"
-                  />
-                </div>
-              ))}
-
-              {!poolTasks.length ? (
-                <div className="task-board-empty">
-                  No floating tasks for this date.
-                </div>
-              ) : null}
-            </div>
-
-            <div className="task-module-footer">
-              <div className="footer-title">Completion</div>
-
-              {selectedTask ? (
-                <div className="progress-detail-panel">
-                  <div className="progress-detail-title">{selectedTask.title}</div>
-                  <div className="progress-detail-value">{selectedTask.progress}%</div>
-
-                  <label className="field">
-                    <span>Completion slider</span>
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      value={selectedTask.progress}
-                      onChange={(e) =>
-                        updateSelectedTask("progress", e.target.value)
-                      }
-                    />
-                  </label>
-
-                  <div className="progress-ruler">
-                    <span>0</span>
-                    <span>25</span>
-                    <span>50</span>
-                    <span>75</span>
-                    <span>100</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="empty-text">
-                  Select a task to inspect and adjust completion.
-                </div>
-              )}
-            </div>
-          </section>
-
-          <section className="panel drawer-shell">
-            <div className="section-title">Edit task</div>
-            <div className={`edit-drawer ${selectedTask ? "drawer-open" : ""}`}>
-              {selectedTask ? (
-                <div className="edit-form">
-                  <label className="field">
-                    <span>Title</span>
-                    <input
-                      value={selectedTask.title}
-                      onChange={(e) => updateSelectedTask("title", e.target.value)}
-                    />
-                  </label>
-
-                  <label className="field">
-                    <span>Date</span>
-                    <input
-                      type="date"
-                      value={selectedTask.date}
-                      onChange={(e) => updateSelectedTask("date", e.target.value)}
-                    />
-                  </label>
-
-                  <label className="field">
-                    <span>Location</span>
-                    <input
-                      value={selectedTask.location || ""}
-                      onChange={(e) => updateSelectedTask("location", e.target.value)}
-                    />
-                  </label>
-
-                  <label className="field">
-                    <span>Start</span>
-                    <input
-                      type="time"
-                      value={minuteToLabel(selectedTask.start)}
-                      onChange={(e) => updateSelectedTask("start", e.target.value)}
-                    />
-                  </label>
-
-                  <label className="field">
-                    <span>End</span>
-                    <input
-                      type="time"
-                      value={minuteToLabel(selectedTask.end)}
-                      onChange={(e) => updateSelectedTask("end", e.target.value)}
-                    />
-                  </label>
-
-                  <label className="field">
-                    <span>Color / priority axis</span>
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      value={selectedTask.colorValue}
-                      onChange={(e) =>
-                        updateSelectedTask("colorValue", e.target.value)
-                      }
-                    />
-                  </label>
-
-                  <div className="button-row">
-                    <button className="btn danger full-btn" onClick={deleteSelectedTask}>
-                      Delete task
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="empty-text">Click a task to open the editor.</div>
-              )}
-            </div>
-          </section>
-        </aside>
+        <RightColumn
+          aiInput={aiInput}
+          setAiInput={setAiInput}
+          aiTags={aiTags}
+          aiLoading={aiLoading}
+          aiError={aiError}
+          apiKey={apiKey}
+          setApiKey={setApiKey}
+          handleAiGenerate={handleAiGenerate}
+          toggleTag={toggleTag}
+          mergeSelectedTags={mergeSelectedTags}
+          transferSelectedTags={transferSelectedTags}
+          scheduledTasks={scheduledTasks}
+          poolTasks={poolTasks}
+          loadResult={loadResult}
+          nowMinutes={nowMinutes}
+          selectedDate={selectedDate}
+          currentTask={currentTask}
+        />
       </div>
+
     </div>
   );
+
 }
